@@ -1,0 +1,7 @@
+<Solution>
+  <Configurations>
+    <Platform Name="x64" />
+    <Platform Name="x86" />
+  </Configurations>
+  <Project Path="OrbbecSenderApp/OrbbecSenderApp.vcxproj" Id="16489337-c8ef-45c7-9bec-c300fce2f89d" />
+</Solution>
