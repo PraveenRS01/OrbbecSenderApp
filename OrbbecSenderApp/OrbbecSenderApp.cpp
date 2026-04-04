@@ -45,6 +45,23 @@ SOCKET connectToServer(const char* ip, uint16_t port) {
     return sock;
 }
 
+bool sendAll(SOCKET sock, const char* data, int length)
+{
+    int totalSent = 0;
+
+    while (totalSent < length)
+    {
+        int sent = send(sock, data + totalSent, length - totalSent, 0);
+
+        if (sent <= 0)
+            return false;
+
+        totalSent += sent;
+    }
+
+    return true;
+}
+
 int main() {
     try {
         // ---- TCP ----
@@ -70,37 +87,69 @@ int main() {
         }
 
         // Pick the first available profile (safe default)
-        auto profile = profileList->getProfile(0)->as<ob::VideoStreamProfile>();
+        std::shared_ptr<ob::VideoStreamProfile> profile = nullptr;
+
+        for (int i = 0; i < profileList->getCount(); i++) {
+            auto p = profileList->getProfile(i)->as<ob::VideoStreamProfile>();
+
+            std::cout << "Checking profile: "
+                << p->width() << "x" << p->height()
+                << " format=" << p->format() << std::endl;
+
+            if (p->format() == OB_FORMAT_RGB &&
+                p->width() == 1280 &&
+                p->height() == 720) {
+                profile = p;
+                break;
+            }
+        }
+
+        if (!profile) {
+            throw std::runtime_error("No RGB profile found!");
+        }
 
         std::cout << "Using Color Profile: "
             << profile->width() << "x"
             << profile->height() << " @ "
-            << profile->fps() << " format "
-            << profile->format() << std::endl;
+            << profile->fps()
+            << " format " << profile->format()
+            << std::endl;
+
+        std::cout << "Format: " << profile->format() << std::endl;
 
         // Enable stream using selected profile
         config->enableStream(profile);
 
         // Start pipeline WITHOUT callback
-        pipeline.start(config, nullptr);
+        pipeline.start(config);
 
         std::cout << "Orbbec RGB stream started\n";
 
         // ---- LOOP ----
         while (true) {
-            auto frameset = pipeline.waitForFrames(100);
-            if (!frameset) continue;
+            auto frameset = pipeline.waitForFrames(1000);
+            if (!frameset) {
+                std::cout << "[WARN] No frameset received\n";
+                continue;
+            }
+
+            std::cout << "[INFO] Frameset received\n";
 
             auto colorFrame = frameset->colorFrame();
-            if (!colorFrame) continue;
+            if (!colorFrame) {
+                std::cout << "[WARN] No color frame\n";
+                continue;
+            }
+
+            std::cout << "[INFO] Color frame OK\n";
 
             const uint8_t* data =
                 reinterpret_cast<const uint8_t*>(colorFrame->data());
 
             uint32_t width = colorFrame->width();
             uint32_t height = colorFrame->height();
-            uint32_t bpp = 3;
-            uint32_t payloadSize = width * height * bpp;
+            uint32_t payloadSize = colorFrame->dataSize();
+            uint32_t bpp = payloadSize / (width * height); // optional debug
 
             FrameHeader header{};
             header.magic = FRAME_MAGIC;
@@ -112,8 +161,23 @@ int main() {
             header.bytesPerPixel = bpp;
             header.payloadSize = payloadSize;
 
-            send(sock, reinterpret_cast<char*>(&header), sizeof(header), 0);
-            send(sock, reinterpret_cast<const char*>(data), payloadSize, 0);
+            std::cout << "Data size: " << colorFrame->dataSize() << std::endl;
+            std::cout << "Expected: " << width * height * 3 << std::endl;
+
+            if (!sendAll(sock, reinterpret_cast<char*>(&header), sizeof(header)))
+            {
+                std::cerr << "Header send failed\n";
+                break;
+            }
+
+            if (!sendAll(sock, reinterpret_cast<const char*>(data), payloadSize))
+            {
+                std::cerr << "Payload send failed\n";
+                break;
+            }
+
+            std::cout << "Frame sent: "
+                << width << "x" << height << std::endl;
         }
 
         closesocket(sock);
